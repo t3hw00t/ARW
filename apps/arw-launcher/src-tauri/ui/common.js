@@ -25,10 +25,8 @@
   } catch {}
 })();
 
-const HAS_TAURI =
-  typeof window !== 'undefined' &&
-  typeof window.__TAURI__ === 'object' &&
-  typeof window.__TAURI__.invoke === 'function';
+const tauriBridge = window.__TAURI__?.core ?? window.__TAURI__;
+const HAS_TAURI = typeof tauriBridge?.invoke === 'function';
 const fallbackHandlers = Object.create(null);
 
 function escapeHtml(value) {
@@ -659,7 +657,7 @@ window.ARW = {
   },
   invoke(cmd, args) {
     if (HAS_TAURI) {
-      return window.__TAURI__.invoke(cmd, args);
+      return tauriBridge.invoke(cmd, args);
     }
     const handler = fallbackHandlers[cmd];
     if (!handler) {

@@ -179,7 +179,14 @@ const windowObj = {
   fetch: fetchStub,
   addEventListener() {},
   removeEventListener() {},
-  __TAURI__: { invoke: () => Promise.reject(new Error('noop')) },
+  __TAURI__: {
+    core: {
+      async invoke(command, args) {
+        if (command === 'get_prefs') return { namespace: args.namespace };
+        throw new Error('noop');
+      },
+    },
+  },
 };
 
 windowObj.window = windowObj;
@@ -210,6 +217,10 @@ function resetStore() {
 }
 
 async function run() {
+  assert.strictEqual(windowObj.ARW.env.isTauri, true);
+  const prefs = await windowObj.ARW.invoke('get_prefs', { namespace: 'launcher' });
+  assert.strictEqual(prefs.namespace, 'launcher');
+
   // Basic add/replace/remove flows
   resetStore();
   const model = {};

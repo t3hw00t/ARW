@@ -1,6 +1,5 @@
 // Minimal logic to keep the mascot lively and semi-empathetic
 (function(){
-  const HAS_TAURI = !!(window.__TAURI__ && window.__TAURI__.invoke);
   const searchParams = (()=>{
     try { return new URLSearchParams(window.location.search || ''); }
     catch { return new URLSearchParams(); }
@@ -543,7 +542,7 @@
         name: entry.name,
       };
       try {
-        await window.__TAURI__?.invoke('open_mascot_window', {
+        await ARW.invoke('open_mascot_window', {
           label: windowLabel,
           profile: profileKey,
           character: entry.character,
