@@ -136,7 +136,7 @@ fn auto_install_enabled() -> bool {
         .ok()
         .map(|v| v.trim().to_ascii_lowercase())
         .map(|v| matches!(v.as_str(), "" | "1" | "true" | "yes" | "on"))
-        .unwrap_or(true)
+        .unwrap_or(false)
 }
 
 fn ensure_llmlingua_installed(interpreter: &PythonInterpreter) -> Result<(), LlmlinguaDetectError> {

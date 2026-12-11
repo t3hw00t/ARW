@@ -80,6 +80,10 @@ fn asset_headers(content_type: &'static str) -> [(axum::http::HeaderName, &'stat
 fn control_asset_for_path(path: &str) -> Option<(&'static str, &'static [u8])> {
     match path {
         "" | "index.html" => Some(("text/html; charset=utf-8", CONTROL_INDEX_HTML.as_bytes())),
+        "sidecar.js" => Some((
+            "application/javascript; charset=utf-8",
+            include_bytes!("../../../arw-launcher/src-tauri/ui/sidecar.js"),
+        )),
         "index.js" => Some((
             "application/javascript; charset=utf-8",
             CONTROL_INDEX_JS.as_bytes(),

@@ -1195,6 +1195,10 @@ window.ARW = {
         : '';
       if (stored) return this.normalizeBase(stored);
     } catch {}
+    if (!HAS_TAURI && /^https?:$/.test(window.location.protocol) &&
+        window.location.pathname.startsWith('/admin/ui/control/')) {
+      return window.location.origin;
+    }
     return '';
   },
   baseOverridePort() {

@@ -63,10 +63,10 @@ that must stay offloaded
 from accelerators, set `LLAMA_FORCE_CPU_LAYERS=1` so the helper adds `--gpu-layers 0` when the
 launch arguments omit it.
 
-Need a turnkey command that skips the stub stage and enforces the CUDA build on Windows? Use
-`just runtime-smoke-gpu-real`; it sets `RUNTIME_SMOKE_KEEP_TMP=1`, pins
-`RUNTIME_SMOKE_LLAMA_SERVER_BIN` to `cache/llama.cpp/build-windows/bin/llama-server.exe`, and
-invokes the suite in `require` mode so failed GPU detection is surfaced immediately.
+Run `just runtime-smoke-gpu-real` to skip the stub and require a real accelerator.
+Set `RUNTIME_SMOKE_LLAMA_SERVER_BIN` to the GPU-enabled llama-server built for your OS
+and `RUNTIME_SMOKE_LLAMA_MODEL_PATH` to a local GGUF. The helper preserves the run logs
+and uses the normal memory preflight.
 
 When running inside a sandbox that blocks loopback sockets entirely, export
 `ARW_SMOKE_USE_SYNTHETIC=1` to skip the runtime exercise (the script exits successfully after

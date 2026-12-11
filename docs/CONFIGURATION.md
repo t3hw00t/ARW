@@ -213,7 +213,7 @@ These knobs prioritize perceived latency and streaming cadence.
 - `ARW_SNAPPY_PROTECTED_ENDPOINTS`: CSV prefixes for interactive surface (default `/admin/debug,/state/,/chat/,/events`)
 - `ARW_SNAPPY_WARMUP_MS`: optional warmup delay before snappy read-model emits (default `250`)
 - `ARW_SNAPPY_SKIP_IF_LAGGED`: skip snappy emissions while bus lag exceeds this threshold (events; default `512`; set to `0` to always emit)
-- `ARW_LLMLINGUA_AUTO_INSTALL`: `1` (default) auto-installs `llmlingua` with the detected Python interpreter when missing; set to `0` to skip auto-installation and fall back to the noop compressor.
+- `ARW_LLMLINGUA_AUTO_INSTALL`: `0` (default) uses an installed compressor or falls back to the noop compressor. Set to `1` to allow installing `llmlingua` with the detected Python interpreter during startup.
 - `ARW_SILENCE_RATE_LIMIT_LOGS`: `1` to suppress admin rate-limit warnings (useful in test/CI spammy loops).
 - `ARW_ROUTE_HIST_MS`: CSV millisecond buckets for route latency histograms (default `5,10,25,50,100,200,500,1000,2000,5000,10000`)
 - `ARW_NATS_URL`: NATS URL, e.g. `nats://127.0.0.1:4222`

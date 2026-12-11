@@ -70,9 +70,17 @@ smoke_timeout::start_guard() {
     return
   fi
   (
-    sleep "$limit"
+    local timer_pid=""
+    trap 'if [[ -n "$timer_pid" ]]; then kill "$timer_pid" 2>/dev/null || true; wait "$timer_pid" 2>/dev/null || true; fi; exit 0' TERM
+    sleep "$limit" &
+    timer_pid=$!
+    wait "$timer_pid" || exit 0
+    timer_pid=""
     kill -s USR1 "$_smoke_timeout_main_pid" 2>/dev/null || exit 0
-    sleep 1
+    sleep 1 &
+    timer_pid=$!
+    wait "$timer_pid" || exit 0
+    timer_pid=""
     kill -s TERM "$_smoke_timeout_main_pid" 2>/dev/null || exit 0
   ) &
   _smoke_timeout_guard_pid=$!

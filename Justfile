@@ -268,6 +268,7 @@ runtime-smoke-gpu-sim:
 	RUNTIME_SMOKE_GPU_POLICY=simulate bash scripts/runtime_smoke_suite.sh
 
 runtime-smoke-gpu-real:
+	RUNTIME_SMOKE_KEEP_TMP=1 RUNTIME_SMOKE_GPU_POLICY=require RUNTIME_SMOKE_ALLOW_GPU=1 RUNTIME_SMOKE_SKIP_STUB=1 bash scripts/runtime_smoke_suite.sh
 
 ts-economy-smoke base='http://127.0.0.1:8091' timeout='10000' token='':
 	set -euo pipefail; \
@@ -355,15 +356,6 @@ ts-managed-stream base='http://127.0.0.1:8091' token='' topics='service.' replay
 	args=(--topic "$topics" --replay "$replay" --max-queue "$max_queue" --duration "$duration"); \
 	if [ -n "$token" ]; then ARW_ADMIN_TOKEN="$token" BASE="$base" node dist/examples/managed_stream.js "${args[@]}"; else BASE="$base" node dist/examples/managed_stream.js "${args[@]}"; fi; \
 	popd >/dev/null
-	# Real GPU helper: skips stub stage, keeps artifacts, and enforces the CUDA-capable llama-server.
-	RUNTIME_SMOKE_KEEP_TMP=1 \
-	RUNTIME_SMOKE_GPU_POLICY=require \
-	RUNTIME_SMOKE_ALLOW_GPU=1 \
-	RUNTIME_SMOKE_SKIP_STUB="${RUNTIME_SMOKE_SKIP_STUB:-1}" \
-	RUNTIME_SMOKE_ALLOW_HIGH_MEM="${RUNTIME_SMOKE_ALLOW_HIGH_MEM:-1}" \
-	RUNTIME_SMOKE_LLAMA_SERVER_BIN="${RUNTIME_SMOKE_LLAMA_SERVER_BIN:-$(pwd)/cache/llama.cpp/build-windows/bin/llama-server.exe}" \
-	ARW_SERVER_BIN="${ARW_SERVER_BIN:-$(pwd)/target/release/arw-server.exe}" \
-	bash scripts/runtime_smoke_suite.sh
 
 runtime-smoke-dry-run:
 	RUNTIME_SMOKE_DRY_RUN=1 RUNTIME_SMOKE_GPU_POLICY="${RUNTIME_SMOKE_GPU_POLICY:-auto}" bash scripts/runtime_smoke_suite.sh

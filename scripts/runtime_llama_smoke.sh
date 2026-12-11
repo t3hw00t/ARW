@@ -196,7 +196,6 @@ check_memory_budget() {
   local model_path="$1"
   local output=""
   local status=0
-  set +e
   output=$(python3 - "$model_path" <<'PY'
 import os
 import sys
@@ -270,10 +269,8 @@ print(
 )
 sys.exit(1)
 PY
-  )
+  ) || status=$?
   MEM_CHECK_OUTPUT="$output"
-  status=$?
-  set -e
   if [[ ${status:-0} -ne 0 ]]; then
     return 1
   fi
@@ -407,9 +404,9 @@ PY
   fi
   local model_human=""
   if [[ -n "$model_sz" ]]; then
-    model_human=$(python3 - <<'PY'
+    model_human=$(python3 - "$model_sz" <<'PY'
 import sys
-sz=int(sys.stdin.read().strip() or 0)
+sz=int(sys.argv[1])
 u=['B','KB','MB','GB','TB']
 v=float(sz)
 for x in u:
@@ -418,7 +415,7 @@ for x in u:
         break
     v/=1024
 PY
-<<<"$model_sz")
+)
   fi
 
   echo "[runtime-smoke] plan: backend=${backend_label}, accel=${accel_label}, gpu=${gpu_mode}, prompt-cache=${prompt_cache_note}" >&2
@@ -653,6 +650,10 @@ if [[ "$BACKEND_KIND" = "llama" && "$LLAMA_ACCEL" = "gpu" ]]; then
     fi
   fi
   if [[ "$GPU_SIMULATE" = "1" ]]; then
+    if [[ "$GPU_REQUIRE_REAL" = "1" ]]; then
+      echo "[runtime-smoke] a real GPU test cannot use a simulated backend" >&2
+      exit 1
+    fi
     SIMULATED_GPU_LOG=1
     BACKEND_KIND="stub"
   fi
@@ -676,23 +677,19 @@ terminate_pid() {
   if [[ "$IS_WINDOWS" -eq 1 ]]; then
     taskkill /F /PID "$pid" >/dev/null 2>&1 || true
   else
-    kill "$pid" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || return 0
+    for _ in {1..30}; do
+      kill -0 "$pid" 2>/dev/null || return 0
+      sleep 0.1
+    done
+    kill -KILL "$pid" 2>/dev/null || true
   fi
 }
 
 cleanup() {
-  local pid
-  if [[ -f "$PID_FILE" ]]; then
-    while read -r pid; do
-      if [[ -n "$pid" ]]; then
-        kill "$pid" 2>/dev/null || true
-        kill -9 "$pid" 2>/dev/null || true
-      fi
-    done <"$PID_FILE"
-    rm -f "$PID_FILE"
-  fi
-  local status=$?
-  status=$(smoke_timeout::cleanup "$status")
+  local status=$1
+  if (( _smoke_timeout_timed_out )); then status=124; fi
+  smoke_timeout::cleanup "$status" >/dev/null
   if [[ -n "$SERVER_PID" ]]; then
     terminate_pid "$SERVER_PID"
     wait "$SERVER_PID" 2>/dev/null || true
@@ -724,10 +721,6 @@ cleanup() {
       touch "$TMP_DIR/.keep" 2>/dev/null || true
     fi
   else
-    if [[ "$IS_WINDOWS" -eq 1 ]]; then
-      taskkill /F /IM arw-server.exe >/dev/null 2>&1 || true
-      taskkill /F /IM llama-server.exe >/dev/null 2>&1 || true
-    fi
     if ! rm -rf "$TMP_DIR" 2>/dev/null; then
       echo "[runtime-smoke] warning: failed to remove ${TMP_DIR}; retrying once" >&2
       sleep 0.2
@@ -736,7 +729,7 @@ cleanup() {
   fi
   return "$status"
 }
-trap cleanup EXIT
+trap 'cleanup "$?"' EXIT
 
 LOOPBACK_ERR_FILE="$TMP_DIR/loopback_probe.err"
 if ! python3 -c 'import socket; s = socket.socket();
@@ -755,7 +748,6 @@ s.close()' 2>"$LOOPBACK_ERR_FILE"; then
 fi
 
 smoke_timeout::init "runtime-smoke" 600 "RUNTIME_SMOKE_TIMEOUT_SECS"
-PID_FILE="$TMP_DIR/runtime_smoke.pids"
 
 pick_port() {
   python3 -c 'import socket; s = socket.socket();
@@ -769,9 +761,6 @@ print(port)' || {
 }
 
 start_stub() {
-  echo $$ >>"$PID_FILE"
-  echo $$ >>"$PID_FILE"
-  echo $$ >>"$PID_FILE"
   local port_file="$TMP_DIR/stub-port"
   python3 - "$port_file" "$BACKEND_LOG" "$BACKEND_REQ" <<'PY' >"$BACKEND_LOG" 2>&1 &
 import json
@@ -863,7 +852,7 @@ start_llama_backend() {
   : "${LLAMA_SERVER_BIN:?set LLAMA_SERVER_BIN when MODE=real or MODE=llama}" >&2
   : "${LLAMA_MODEL_PATH:?set LLAMA_MODEL_PATH when MODE=real or MODE=llama}" >&2
   BACKEND_PORT=${LLAMA_SERVER_PORT:-$(pick_port)}
-  local cmd=("$LLAMA_SERVER_BIN")
+  local cmd=("$LLAMA_SERVER_BIN" -m "$LLAMA_MODEL_PATH" --host 127.0.0.1 --port "$BACKEND_PORT" -c 2048)
   local prompt_cache_path="${LLAMA_PROMPT_CACHE_PATH:-$PROMPT_CACHE_PATH_DEFAULT}"
   if [[ -n "$prompt_cache_path" ]]; then
     mkdir -p "$(dirname "$prompt_cache_path")"
@@ -872,8 +861,6 @@ start_llama_backend() {
     # shellcheck disable=SC2206
     local extra=( ${LLAMA_SERVER_ARGS} )
     cmd+=("${extra[@]}")
-  else
-    cmd+=(-m "$LLAMA_MODEL_PATH" --host 127.0.0.1 --port "$BACKEND_PORT" --log-disable)
   fi
 
   if [[ -n "$prompt_cache_path" ]]; then
@@ -932,9 +919,10 @@ start_llama_backend() {
       run_prefix=(nice -n "${RUNTIME_SMOKE_NICE_N:-10}")
     fi
   fi
-  (cd "$PROJECT_ROOT" && "${run_prefix[@]}" "${cmd[@]}" >"$BACKEND_LOG" 2>&1 &)
+  (cd "$PROJECT_ROOT" && exec "${run_prefix[@]}" "${cmd[@]}") >"$BACKEND_LOG" 2>&1 &
   BACKEND_PID=$!
   for _ in {1..240}; do
+    kill -0 "$BACKEND_PID" 2>/dev/null || break
     if curl -fsS "http://127.0.0.1:${BACKEND_PORT}/health" >/dev/null 2>&1; then
       return 0
     fi
@@ -1023,11 +1011,12 @@ start_server() {
       run_prefix=(nice -n "${RUNTIME_SMOKE_NICE_N:-10}")
     fi
   fi
-  (cd "$PROJECT_ROOT" && "${run_prefix[@]}" "$server_bin" >"$SERVER_LOG" 2>&1 &)
+  (cd "$PROJECT_ROOT" && exec "${run_prefix[@]}" "$server_bin") >"$SERVER_LOG" 2>&1 &
   SERVER_PID=$!
 
   local healthz="http://127.0.0.1:${ARW_PORT}/healthz"
   for _ in {1..240}; do
+    kill -0 "$SERVER_PID" 2>/dev/null || break
     if curl -fsS "$healthz" >/dev/null 2>&1; then
       echo "[runtime-smoke] arw-server ready on port ${ARW_PORT}"
       return 0
@@ -1217,7 +1206,7 @@ verify_llama_accel() {
   [[ "$accel" == "gpu" ]] || return 0
   if [[ ! -s "$BACKEND_LOG" ]]; then
     echo "[runtime-smoke] warning: backend log missing; cannot verify GPU usage" >&2
-    [[ "${LLAMA_GPU_ENFORCE:-0}" == "1" ]] && exit 1
+    [[ "$GPU_REQUIRE_REAL" == "1" || "${LLAMA_GPU_ENFORCE:-0}" == "1" ]] && exit 1
     return 0
   fi
 
@@ -1236,12 +1225,14 @@ verify_llama_accel() {
     exit 1
   fi
 
+  local placement='(?:CUDA|ROCm|HIP|Vulkan|SYCL|Metal)[0-9]*(?:_Mapped)?\s+model buffer size\s*=\s*(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)\s+MiB'
+  pattern="${LLAMA_GPU_LOG_PATTERN:-$placement}"
   if match_backend_log_regex "$pattern"; then
     echo "[runtime-smoke] detected GPU markers in llama backend log" >&2
     return 0
   fi
 
-  if [[ "${LLAMA_GPU_ENFORCE:-0}" == "1" ]]; then
+  if [[ "$GPU_REQUIRE_REAL" == "1" || "${LLAMA_GPU_ENFORCE:-0}" == "1" ]]; then
     echo "[runtime-smoke] failed to detect GPU usage in llama backend log (pattern: $pattern)" >&2
     exit 1
   fi
