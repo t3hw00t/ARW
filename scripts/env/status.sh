@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 source "$REPO_ROOT/scripts/lib/env_mode.sh"
-arw_env_init
+arw_env_init --inspect
 
 printf 'Mode: %s\n' "${ARW_ENV_MODE}"
 printf 'Source: %s\n' "${ARW_ENV_SOURCE:-unknown}"

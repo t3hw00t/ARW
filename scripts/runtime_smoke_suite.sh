@@ -178,7 +178,7 @@ resolve_llama_server() {
       echo "$candidate"
       return 0
     fi
-    log "Configured RUNTIME_SMOKE_LLAMA_SERVER_BIN is not executable: ${candidate}"
+    log "Configured RUNTIME_SMOKE_LLAMA_SERVER_BIN is not executable: ${candidate}" >&2
   fi
 
   if [[ -n "${LLAMA_SERVER_BIN:-}" ]]; then
@@ -187,7 +187,7 @@ resolve_llama_server() {
       echo "$candidate"
       return 0
     fi
-    log "LLAMA_SERVER_BIN is set but not executable: ${candidate}"
+    log "LLAMA_SERVER_BIN is set but not executable: ${candidate}" >&2
   fi
 
   if candidate="$(find_default_llama_server_binary)"; then
@@ -196,31 +196,31 @@ resolve_llama_server() {
     return 0
   fi
 
-  if is_truthy "${RUNTIME_SMOKE_AUTO_BUILD_LLAMA:-1}"; then
-    local build_script="${PROJECT_ROOT}/scripts/runtime_llama_build.sh"
-    if [[ -x "$build_script" ]]; then
-      log "llama-server binary not found; attempting automatic build"
-      if bash "$build_script"; then
-        if candidate="$(find_default_llama_server_binary)"; then
-          export LLAMA_SERVER_BIN="$candidate"
-          echo "$candidate"
-          return 0
-        fi
-        log "Automatic llama-server build completed but binary was not detected."
-      else
-        log "Automatic llama-server build failed; see errors above."
-      fi
-    else
-      log "Cannot auto-build llama-server (missing executable script at ${build_script})."
-    fi
-  fi
-
   if command -v llama-server >/dev/null 2>&1; then
     candidate="$(command -v llama-server)"
     if [[ -n "$candidate" && -x "$candidate" ]]; then
       export LLAMA_SERVER_BIN="$candidate"
       echo "$candidate"
       return 0
+    fi
+  fi
+
+  if is_truthy "${RUNTIME_SMOKE_AUTO_BUILD_LLAMA:-1}"; then
+    local build_script="${PROJECT_ROOT}/scripts/runtime_llama_build.sh"
+    if [[ -x "$build_script" ]]; then
+      log "llama-server binary not found; attempting automatic build" >&2
+      if bash "$build_script" >&2; then
+        if candidate="$(find_default_llama_server_binary)"; then
+          export LLAMA_SERVER_BIN="$candidate"
+          echo "$candidate"
+          return 0
+        fi
+        log "Automatic llama-server build completed but binary was not detected." >&2
+      else
+        log "Automatic llama-server build failed; see errors above." >&2
+      fi
+    else
+      log "Cannot auto-build llama-server (missing executable script at ${build_script})." >&2
     fi
   fi
 
@@ -319,8 +319,7 @@ run_gpu_real() {
     return 1
   fi
 
-  log "Real GPU smoke failed; falling back to simulated GPU run"
-  run_gpu_simulated
+  return 1
 }
 
 GPU_POLICY="${RUNTIME_SMOKE_GPU_POLICY:-skip}"
@@ -417,7 +416,8 @@ case "$GPU_POLICY" in
       if run_gpu_real "$server_path" 0; then
         exit 0
       fi
-      # run_gpu_real already falls back to simulated on failure.
+      log "Real GPU smoke failed; running simulated GPU coverage"
+      run_gpu_simulated
       exit 0
     fi
     log "No llama-server binary detected; falling back to simulated GPU markers"

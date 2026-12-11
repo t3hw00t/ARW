@@ -361,7 +361,7 @@ runtime-smoke-dry-run:
 	RUNTIME_SMOKE_DRY_RUN=1 RUNTIME_SMOKE_GPU_POLICY="${RUNTIME_SMOKE_GPU_POLICY:-auto}" bash scripts/runtime_smoke_suite.sh
 
 smoke-safe:
-	bash scripts/smoke_safe.sh
+	@echo "Use just runtime-smoke-safe to run the suite, or source scripts/smoke_safe.sh in Bash to set defaults in this shell."
 
 runtime-smoke-safe:
 	bash -c '. scripts/smoke_safe.sh; bash scripts/runtime_smoke_suite.sh'

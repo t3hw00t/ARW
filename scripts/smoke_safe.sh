@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
-set -euo pipefail
 
 # Standard low-impact defaults for runtime smoke tests.
-# Agents and humans can source this script or run `just smoke-safe` to apply them.
-
-ROOT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Source this file in Bash, or use just runtime-smoke-safe to run the suite.
+# Shell options belong to the caller. This file only exports smoke settings.
 
 # Prefer release builds when available; require callers to build explicitly.
-export ARW_SERVER_BIN="${ARW_SERVER_BIN:-${ROOT_DIR}/target/release/arw-server}"
 export RUNTIME_SMOKE_USE_RELEASE="${RUNTIME_SMOKE_USE_RELEASE:-1}"
 export RUNTIME_SMOKE_SKIP_BUILD="${RUNTIME_SMOKE_SKIP_BUILD:-1}"
 

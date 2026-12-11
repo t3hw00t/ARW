@@ -5,7 +5,7 @@ SCRIPT_DIR=$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PROJECT_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd)
 REPO_ROOT="$PROJECT_ROOT"
 source "$REPO_ROOT/scripts/lib/env_mode.sh"
-arw_env_init
+arw_env_init --inspect
 SERVER_EXE_SUFFIX="${ARW_EXE_SUFFIX:-}"
 source "$SCRIPT_DIR/lib/smoke_timeout.sh"
 
@@ -170,6 +170,9 @@ resolve_server_candidate() {
     if [[ -x "$release_path" ]]; then
       candidate="$release_path"
       profile="release"
+    elif [[ -x "$debug_path" ]]; then
+      candidate="$debug_path"
+      profile="debug"
     else
       candidate="$release_path"
       profile="release"
@@ -365,7 +368,7 @@ supports_llama_flag() {
     esac
   fi
 
-  if "$LLAMA_SERVER_BIN" --help 2>&1 | grep -q -- "$flag"; then
+  if "$LLAMA_SERVER_BIN" --help 2>&1 | grep -E -- "(^|[[:space:],])${flag}([[:space:],=]|$)" >/dev/null; then
     if [[ "$flag" = "--prompt-cache" ]]; then
       PROMPT_CACHE_SUPPORTED="yes"
     fi
@@ -384,7 +387,7 @@ print_preflight_plan() {
   local backend_label="$BACKEND_KIND"
   local gpu_mode="${GPU_SIMULATE:-0}"; [[ "$gpu_mode" = "1" ]] && gpu_mode="simulate" || gpu_mode="real"
   local prompt_cache_note="auto"
-  if [[ -z "${LLAMA_PROMPT_CACHE_PATH:-}" ]]; then
+  if [[ ${LLAMA_PROMPT_CACHE_PATH+x} && -z "$LLAMA_PROMPT_CACHE_PATH" ]]; then
     prompt_cache_note="disabled"
   elif supports_llama_flag "--prompt-cache"; then
     prompt_cache_note="enabled"
@@ -853,7 +856,7 @@ start_llama_backend() {
   : "${LLAMA_MODEL_PATH:?set LLAMA_MODEL_PATH when MODE=real or MODE=llama}" >&2
   BACKEND_PORT=${LLAMA_SERVER_PORT:-$(pick_port)}
   local cmd=("$LLAMA_SERVER_BIN" -m "$LLAMA_MODEL_PATH" --host 127.0.0.1 --port "$BACKEND_PORT" -c 2048)
-  local prompt_cache_path="${LLAMA_PROMPT_CACHE_PATH:-$PROMPT_CACHE_PATH_DEFAULT}"
+  local prompt_cache_path="${LLAMA_PROMPT_CACHE_PATH-$PROMPT_CACHE_PATH_DEFAULT}"
   if [[ -n "$prompt_cache_path" ]]; then
     mkdir -p "$(dirname "$prompt_cache_path")"
   fi

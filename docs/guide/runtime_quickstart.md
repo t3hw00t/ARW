@@ -127,7 +127,7 @@ curl -s -H "Authorization: Bearer $ARW_ADMIN_TOKEN" \
     just runtime-smoke
   # Drop the GPU lines when you only need CPU coverage, or switch GPU policy to auto for best-effort accelerators.
   ```
-- On Windows workstations with the CUDA build under `cache/llama.cpp/build-windows/bin/`, use `just runtime-smoke-gpu-real` to skip the stub stage, keep the run artifacts, and enforce the hardware-backed GPU path without retyping the environment variables.
+- For hardware-backed GPU coverage, set `LLAMA_SERVER_BIN` and `LLAMA_MODEL_PATH` to existing local files and run `just runtime-smoke-gpu-real`. The helper skips the stub stage and keeps the run artifacts.
 - Prefer existing builds and lower resource impact:
   ```bash
   export RUNTIME_SMOKE_SKIP_BUILD=1          # never trigger cargo build
@@ -138,6 +138,19 @@ curl -s -H "Authorization: Bearer $ARW_ADMIN_TOKEN" \
   ```
   Combine with `ARW_SERVER_BIN=/path/to/arw-server` when you already have a build artifact you want to reuse even across clean worktrees.
 - Prefer a single command? `just runtime-smoke-safe` sources those defaults (GPU policy `skip`) and runs the suite in one go.
+
+### Recovering results after closing the terminal
+
+On Linux and WSL, build once with `cargo build --locked -p arw-server`. From the checkout:
+
+```bash
+bash scripts/runtime_smoke_job.sh start stub
+bash scripts/runtime_smoke_job.sh status
+```
+
+The first command prints a run directory under `~/arw-test-runs`. The second shows the latest job's final 30 log lines and returns its test exit code. Pass a specific directory after `status` when running jobs concurrently. Status 3 without an exit-code file means the job is still running or was interrupted before it could finish. Each run has its own log. A machine reboot stops the process.
+
+For inference, set `LLAMA_SERVER_BIN` and `LLAMA_MODEL_PATH` to local files and use `start cpu` or `start gpu`. The detached GPU mode requires evidence of hardware placement. An explicit `ARW_SERVER_BIN` can point to another build.
 
 ### Memory guardrails
 

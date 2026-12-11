@@ -150,8 +150,12 @@ arw_env_init() {
 
   if [[ -z "$desired_mode" ]]; then
     desired_mode="$host_mode"
-    arw_write_mode_file "$desired_mode"
-    source_file=1
+    if [[ ${1:-} == --inspect ]]; then
+      source_file=0
+    else
+      arw_write_mode_file "$desired_mode"
+      source_file=1
+    fi
   fi
 
   if ! arw_mode_valid "$desired_mode"; then
@@ -169,7 +173,17 @@ EOF
     exit 1
   fi
 
-  arw_activate_mode "$desired_mode"
+  if [[ ${1:-} == --inspect ]]; then
+    local slot
+    for slot in "$REPO_ROOT/target" "$REPO_ROOT/.venv"; do
+      if [[ -f "$slot/.arw-mode" && "$(<"$slot/.arw-mode")" != "$desired_mode" ]]; then
+        echo "[env-mode] $slot belongs to another mode. Run bash scripts/env/switch.sh $desired_mode" >&2
+        return 1
+      fi
+    done
+  else
+    arw_activate_mode "$desired_mode"
+  fi
 
   export ARW_ENV_MODE="$desired_mode"
   if [[ $source_file -eq 1 && -z "$forced_mode" ]]; then
