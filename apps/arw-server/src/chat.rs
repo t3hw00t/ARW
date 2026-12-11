@@ -105,9 +105,9 @@ impl ChatState {
         let mut guard = self.inner.lock().await;
         let user_ts = now_ms();
         let user = ChatMessage::new("user", prompt, user_ts);
+        let tool_history = recent_history(&guard.messages);
         guard.messages.push(user.clone());
         prune_history(&mut guard.messages);
-        let tool_history = recent_history(&guard.messages);
         drop(guard);
 
         let mut input = json!({
@@ -401,10 +401,7 @@ fn synth_reply(prompt: &str) -> String {
     }
 }
 
-fn render_prompt(history: &[ToolHistoryEntry]) -> String {
-    if history.is_empty() {
-        return String::new();
-    }
+fn render_prompt(history: &[ToolHistoryEntry], prompt: &str) -> String {
     let mut out = String::new();
     for entry in history {
         let role = match entry.role.to_ascii_lowercase().as_str() {
@@ -417,7 +414,9 @@ fn render_prompt(history: &[ToolHistoryEntry]) -> String {
         out.push_str(entry.content.trim());
         out.push('\n');
     }
-    out.push_str("Assistant:");
+    out.push_str("User: ");
+    out.push_str(prompt);
+    out.push_str("\nAssistant:");
     out
 }
 
@@ -439,9 +438,8 @@ async fn llama_chat(
         _ => return Ok(None),
     };
     let url = format!("{}/completion", base.trim_end_matches('/'));
-    let prompt = render_prompt(&input.history);
     let mut body = json!({
-        "prompt": format!("{}\nUser: {}\nAssistant:", prompt, input.prompt),
+        "prompt": render_prompt(&input.history, &input.prompt),
         "n_predict": 256,
         "cache_prompt": true,
     });
@@ -912,10 +910,13 @@ mod tests {
         let bus = state.bus();
         let mut events = bus.subscribe();
 
-        let output = run_chat_tool(&state, json!({"prompt": "hello"}))
-            .await
-            .expect("chat output");
-        assert_eq!(output["backend"].as_str(), Some("llama"));
+        for _ in 0..2 {
+            let outcome = state
+                .chat()
+                .send(&state, "hello", ChatSendOptions::default())
+                .await;
+            assert_eq!(outcome.backend, "llama");
+        }
 
         let payload = tokio::time::timeout(Duration::from_secs(1), async {
             loop {
@@ -932,6 +933,10 @@ mod tests {
         .expect("captured payload");
 
         assert_eq!(payload.get("cache_prompt"), Some(&Value::Bool(true)));
+        assert_eq!(
+            payload["prompt"],
+            "User: hello\nAssistant: ok\nUser: hello\nAssistant:"
+        );
 
         let ledger_event = tokio::time::timeout(Duration::from_secs(1), async {
             loop {
