@@ -225,7 +225,7 @@ fn build_ranked_candidate(
     row: CandidateRow,
     embed: Option<&[f32]>,
     now: &DateTime<Utc>,
-    fts_hit: bool,
+    lexical_rank: Option<usize>,
 ) -> RankedCandidate {
     let embed_vec = match row.embed_blob {
         Some(blob) => decode_embed_blob(&blob),
@@ -255,13 +255,41 @@ fn build_ranked_candidate(
     let w_fts = 0.2f32;
     let w_rec = 0.2f32;
     let w_util = 0.1f32;
-    let fts_score = if fts_hit { 1.0 } else { 0.0 };
+    let fts_score = lexical_rank.map_or(0.0, |rank| 1.0 / (1.0 + rank as f32));
     let cscore = w_sim * sim + w_fts * fts_score + w_rec * recency + w_util * util;
     RankedCandidate {
         id: row.id,
         cscore,
         sim,
-        fts_hit,
+        fts_hit: lexical_rank.is_some(),
+    }
+}
+
+// Keep explicit FTS expressions working. Retry ordinary prose only when SQLite
+// rejects the MATCH expression itself; storage errors must reach the caller.
+fn search_fts<T>(query: &str, mut search: impl FnMut(&str) -> Result<T>) -> Result<T> {
+    match search(query) {
+        Err(err)
+            if matches!(err.downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::SqliteFailure(_, Some(msg))) if
+                msg.starts_with("fts5: syntax error") || msg == "unterminated string"
+                || msg.starts_with("no such column:") || msg.starts_with("unknown special query:")) =>
+        {
+            let mut seen = std::collections::HashSet::new();
+            let terms: Vec<_> = query
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|part| !part.is_empty())
+                .map(str::to_lowercase)
+                .filter(|part| seen.insert(part.clone()))
+                .map(|part| format!("\"{part}\""))
+                .collect();
+            if terms.is_empty() {
+                search("\"\"")
+            } else {
+                search(&terms.join(" OR "))
+            }
+        }
+        result => result,
     }
 }
 
@@ -310,14 +338,6 @@ impl<'c> MemoryStore<'c> {
             CREATE INDEX IF NOT EXISTS idx_mem_lane_updated ON memory_records(lane, updated DESC);
             CREATE INDEX IF NOT EXISTS idx_mem_persona_updated ON memory_records(persona_id, updated DESC);
 
-            CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
-              id UNINDEXED,
-              lane UNINDEXED,
-              key,
-              value,
-              tags
-            );
-
             CREATE TABLE IF NOT EXISTS memory_links (
               src_id TEXT NOT NULL,
               dst_id TEXT NOT NULL,
@@ -352,6 +372,24 @@ impl<'c> MemoryStore<'c> {
         ] {
             let _ = conn.execute(ddl, []);
         }
+        // The FTS table is derived from memory_records. Rebuild it once when
+        // upgrading an older index which omitted the record's source text.
+        let tx =
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        let indexed_text: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('memory_fts') WHERE name='text')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !indexed_text {
+            tx.execute_batch(
+                "DROP TABLE IF EXISTS memory_fts;
+                 CREATE VIRTUAL TABLE memory_fts USING fts5(id UNINDEXED,lane UNINDEXED,key,value,tags,text);
+                 INSERT INTO memory_fts(id,lane,key,value,tags,text)
+                 SELECT id,lane,key,value,tags,text FROM memory_records;",
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -382,7 +420,8 @@ impl<'c> MemoryStore<'c> {
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let tags_joined = args.tags.map(|ts| ts.join(","));
         let keywords_joined = args.keywords.map(|kw| kw.join(","));
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT OR REPLACE INTO memory_records(
                 id,lane,kind,key,value,tags,hash,embed,embed_blob,embed_hint,score,prob,
                 agent_id,project_id,persona_id,text,durability,trust,privacy,ttl_s,keywords,entities,source,links,extra,created,updated
@@ -417,19 +456,19 @@ impl<'c> MemoryStore<'c> {
                 now.clone(),
             ],
         )?;
-        let _ = self
-            .conn
-            .execute("DELETE FROM memory_fts WHERE id=?", params![id.as_str()]);
-        let _ = self.conn.execute(
-            "INSERT INTO memory_fts(id,lane,key,value,tags) VALUES(?,?,?,?,?)",
+        tx.execute("DELETE FROM memory_fts WHERE id=?", params![id.as_str()])?;
+        tx.execute(
+            "INSERT INTO memory_fts(id,lane,key,value,tags,text) VALUES(?,?,?,?,?,?)",
             params![
                 &id,
                 args.lane,
-                args.key.unwrap_or(""),
+                args.key,
                 &value_s,
-                tags_joined.clone().unwrap_or_default(),
+                tags_joined.as_deref(),
+                args.text
             ],
-        );
+        )?;
+        tx.commit()?;
 
         let mut map = Map::new();
         map.insert("id".into(), json!(id.clone()));
@@ -548,13 +587,22 @@ impl<'c> MemoryStore<'c> {
         lane: Option<&str>,
         limit: i64,
     ) -> Result<Vec<Value>> {
+        search_fts(query, |q| self.fts_search_expression(q, lane, limit))
+    }
+
+    fn fts_search_expression(
+        &self,
+        query: &str,
+        lane: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<Value>> {
         let mut out = Vec::new();
         if let Some(l) = lane {
             let sql = format!(
                 "SELECT {cols}
                  FROM memory_records r JOIN memory_fts f ON f.id=r.id
                  WHERE f.memory_fts MATCH ? AND f.lane=?
-                 ORDER BY r.updated DESC LIMIT ?",
+                 ORDER BY f.rank, r.updated DESC, r.id LIMIT ?",
                 cols = select_columns(Some("r"))
             );
             let mut stmt = self.conn.prepare(&sql)?;
@@ -567,7 +615,7 @@ impl<'c> MemoryStore<'c> {
                 "SELECT {cols}
                  FROM memory_records r JOIN memory_fts f ON f.id=r.id
                  WHERE f.memory_fts MATCH ?
-                 ORDER BY r.updated DESC LIMIT ?",
+                 ORDER BY f.rank, r.updated DESC, r.id LIMIT ?",
                 cols = select_columns(Some("r"))
             );
             let mut stmt = self.conn.prepare(&sql)?;
@@ -641,7 +689,7 @@ impl<'c> MemoryStore<'c> {
                 },
                 Some(embed),
                 &now,
-                false,
+                None,
             ));
         }
         if ranked.len() > limit_usize {
@@ -655,6 +703,21 @@ impl<'c> MemoryStore<'c> {
     }
 
     pub fn select_memory_hybrid(
+        &self,
+        query: Option<&str>,
+        embed: Option<&[f32]>,
+        lane: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<Value>> {
+        match query {
+            Some(q) => search_fts(q, |expr| {
+                self.select_hybrid_expression(Some(expr), embed, lane, limit)
+            }),
+            None => self.select_hybrid_expression(None, embed, lane, limit),
+        }
+    }
+
+    fn select_hybrid_expression(
         &self,
         query: Option<&str>,
         embed: Option<&[f32]>,
@@ -675,12 +738,12 @@ impl<'c> MemoryStore<'c> {
                     "SELECT r.id,r.updated,r.score,r.embed,r.embed_blob \
                      FROM memory_records r JOIN memory_fts f ON f.id=r.id \
                      WHERE f.memory_fts MATCH ? AND f.lane=? \
-                     ORDER BY r.updated DESC LIMIT ?"
+                     ORDER BY f.rank, r.updated DESC, r.id LIMIT ?"
                 } else {
                     "SELECT r.id,r.updated,r.score,r.embed,r.embed_blob \
                      FROM memory_records r JOIN memory_fts f ON f.id=r.id \
                      WHERE f.memory_fts MATCH ? \
-                     ORDER BY r.updated DESC LIMIT ?"
+                     ORDER BY f.rank, r.updated DESC, r.id LIMIT ?"
                 };
                 let mut stmt = self.conn.prepare(sql)?;
                 let mut rows = if let Some(lane_name) = lane {
@@ -704,7 +767,7 @@ impl<'c> MemoryStore<'c> {
                         },
                         embed,
                         &now,
-                        true,
+                        Some(ranked.len()),
                     ));
                 }
             }
@@ -741,7 +804,7 @@ impl<'c> MemoryStore<'c> {
                     },
                     embed,
                     &now,
-                    false,
+                    None,
                 ));
             }
         }
@@ -1486,6 +1549,29 @@ mod tests {
     }
 
     #[test]
+    fn legacy_index_backfills_text_and_prefers_relevant_hits() {
+        let conn = setup_conn();
+        conn.execute_batch(
+            "INSERT INTO memory_records(id,lane,value,text,created,updated) VALUES
+             ('older','semantic','{}','common rareword','2020-01-01','2020-01-01'),
+             ('newer','semantic','{}','common','2021-01-01','2021-01-01'),
+             ('other','semantic','{}','other','2021-01-01','2021-01-01');
+             DROP TABLE memory_fts;
+             CREATE VIRTUAL TABLE memory_fts USING fts5(id UNINDEXED,lane UNINDEXED,key,value,tags);"
+        ).unwrap();
+        MemoryStore::migrate(&conn).unwrap();
+        MemoryStore::migrate(&conn).unwrap();
+        let store = MemoryStore::new(&conn);
+        let hits = store.fts_search_memory("which rareword?", None, 3).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["id"], "older");
+        let best = store
+            .select_memory_hybrid(Some("common OR rareword"), None, None, 1)
+            .unwrap();
+        assert_eq!(best[0]["id"], "older");
+    }
+
+    #[test]
     fn test_fts_index_stays_in_sync_on_upsert() {
         let conn = setup_conn();
         let store = MemoryStore::new(&conn);
@@ -1523,6 +1609,25 @@ mod tests {
         let hits = store.fts_search_memory("first", None, 10).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0]["id"], "rec-1");
+
+        for q in [
+            "Where is the first note?",
+            "first-note: what is it?",
+            "first OR absent",
+            "\"first note\"",
+        ] {
+            let hits = store.fts_search_memory(q, Some("semantic"), 10).unwrap();
+            assert_eq!(hits[0]["id"], "rec-1");
+            let hits = store
+                .select_memory_hybrid(Some(q), None, Some("semantic"), 10)
+                .unwrap();
+            assert_eq!(hits[0]["_fts_hit"], true);
+        }
+        assert!(store.fts_search_memory("?!", None, 10).unwrap().is_empty());
+        assert!(store
+            .fts_search_memory("first AND absent", None, 10)
+            .unwrap()
+            .is_empty());
 
         let insert_owned = MemoryInsertOwned {
             id: Some("rec-1".to_string()),
