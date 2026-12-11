@@ -385,7 +385,10 @@ supports_llama_flag() {
 print_preflight_plan() {
   local accel_label="${LLAMA_ACCEL:-n/a}"
   local backend_label="$BACKEND_KIND"
-  local gpu_mode="${GPU_SIMULATE:-0}"; [[ "$gpu_mode" = "1" ]] && gpu_mode="simulate" || gpu_mode="real"
+  local gpu_mode="off"
+  if [[ "${LLAMA_ACCEL:-}" == "gpu" ]]; then
+    if [[ "${GPU_SIMULATE:-0}" == "1" ]]; then gpu_mode="simulate"; else gpu_mode="real"; fi
+  fi
   local prompt_cache_note="auto"
   if [[ ${LLAMA_PROMPT_CACHE_PATH+x} && -z "$LLAMA_PROMPT_CACHE_PATH" ]]; then
     prompt_cache_note="disabled"
